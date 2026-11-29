@@ -5,39 +5,50 @@ import os
 import glob
 import csv
 import re
+import shutil
 import sys
 
 KEEP_DAYS = 12
 
-URL = "http://elefolo.com/NewChartList/getCodeGroup.php"
+# Elefolo チャートリストの市場イベントAPI
+# （旧 http://elefolo.com/NewChartList/getCodeGroup.php は 404 になり、サイトは /chartlist/ に移転）
+URL = "https://elefolo.com/chartlist/api/events.php"
+
+# アプリが「対象日のファイルが無いとき」に読む、日付なしの最新CSV
+LATEST_CSV = "52week_stock_data.csv"
 
 
 def fetch_codes_for_date(ymd):
-    """Elefolo APIから指定日(YYYYMMDD)の52週高値銘柄コード一覧を取得"""
+    """Elefolo チャートリストから指定日(YYYYMMDD)の52週高値銘柄コード一覧を取得"""
+    day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:8]}"  # API の日付は YYYY-MM-DD 形式
     params = {
-        "key": "w52Taka",
-        "market": "",
-        "ymd1": ymd,
-        "ymd2": ymd,
-        "minDekidakaSuu": "10000",
-        "minDekidakaRitu": "3",
-        "minBaibaiDaikinCur": "100",
-        "minBaibaiDaikinPrev": "100",
-        "pass": ""
+        "kind": "high_52w",
+        "ymd": day,
+        "days": 1
     }
 
     r = requests.get(URL, params=params, timeout=30)
     r.raise_for_status()
     data = r.json()
 
-    if data.get("success") != 1:
-        return []
+    if not data.get("ok"):
+        raise RuntimeError(f"Elefolo API error: {data.get('error') or data}")
 
-    codes_str = data.get("codes", "").strip()
-    if not codes_str:
-        return []
+    items = data.get("items") or []
 
-    return codes_str.split()
+    # 休場日やデータ更新前は、直前の営業日の銘柄が返ってくる。
+    # 指定日と同じ日付の行だけを採用し、別の日の銘柄を混ぜない。
+    codes = []
+    for item in items:
+        code = str(item.get("code") or "").strip()
+        if code and item.get("ymd") == day and code not in codes:
+            codes.append(code)
+
+    if items and not codes:
+        print(f"Note: API returned data for {data.get('range')}, not for {day} "
+              "(non-trading day, or today's data is not published yet).")
+
+    return codes
 
 
 def extract_codes_from_csv(csv_path):
@@ -61,6 +72,37 @@ def write_empty_csv(path):
     """銘柄0件の日用の空CSVを出力"""
     with open(path, "w", encoding="utf-8", newline="") as f:
         f.write("code,date,close\n")
+
+
+def has_data_rows(path):
+    """ヘッダー以外の行が1行以上あるか"""
+    try:
+        with open(path, "r", encoding="utf-8", newline="") as f:
+            next(f, None)  # ヘッダー行を読み飛ばす
+            return any(line.strip() for line in f)
+    except Exception as e:
+        print(f"Warning: failed to read {path}: {e}")
+        return False
+
+
+def update_latest_csv():
+    """データが入っている日付付きCSVのうち、日付が最も新しいものを
+    52week_stock_data.csv にコピーする。ヘッダーだけの空ファイルでは上書きしない。"""
+    pattern = re.compile(r"^52week_stock_data_(\d{8})\.csv$")
+    dated = []
+
+    for f in glob.glob("52week_stock_data_*.csv"):
+        m = pattern.match(os.path.basename(f))
+        if m:
+            dated.append((m.group(1), f))
+
+    for _, path in sorted(dated, reverse=True):  # 新しい順
+        if has_data_rows(path):
+            shutil.copyfile(path, LATEST_CSV)
+            print(f"[latest] {path} -> {LATEST_CSV}")
+            return
+
+    print(f"[latest] no dated CSV with data. {LATEST_CSV} is left unchanged.")
 
 
 def cleanup_old_csvs():
@@ -155,6 +197,9 @@ def main():
             write_empty_csv(output_csv)
         else:
             run_download_prices(codes, output_csv)
+
+    # データが入っている最新の日付付きCSVを 52week_stock_data.csv に反映する
+    update_latest_csv()
 
     cleanup_old_csvs()
 
