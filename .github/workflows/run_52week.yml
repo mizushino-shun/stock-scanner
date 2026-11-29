@@ -2,24 +2,26 @@
 #
 # 52週高値銘柄の週足価格CSVを自動生成してリポジトリにコミットするワークフロー
 #
-# スケジュール: 月〜土 18:30 JST (= 09:30 UTC)
+# スケジュール: 月〜土 19:00 JST (= 10:00 UTC)
+#   ※ GitHub 側の混雑で、実際の開始が数時間遅れることがあります
 # 手動実行: GitHub Actions の "Run workflow" ボタンからも実行可能
 #
-# 出力ファイル:
+# 出力ファイル（どちらも run_52week.py が作成します）:
 #   52week_stock_data_YYYYMMDD.csv  ← 日付付き（アプリの対象日と対応）
-#   52week_stock_data.csv           ← 最新ファイルのコピー（フォールバック用）
+#   52week_stock_data.csv           ← データが入っている最新の日付付きCSVのコピー
 #
 # セットアップ手順:
 #   1. このファイルを .github/workflows/run_52week.yml として配置
 #      （既存ファイルを上書き）
-#   2. GitHub リポジトリの Settings > Actions > General >
+#   2. run_52week.py と download_prices.py をリポジトリ直下に配置
+#   3. GitHub リポジトリの Settings > Actions > General >
 #      "Workflow permissions" を "Read and write permissions" に変更
 
 name: 52週高値データ取得
 
 on:
   schedule:
-    # UTC10:00 = JST 19:00 (月〜土)
+    # UTC 10:00 = JST 19:00 (月〜土)
     - cron: '0 10 * * 1-6'
   workflow_dispatch:
 
@@ -46,31 +48,11 @@ jobs:
       - name: run_52week.py 実行
         run: python run_52week.py
 
-      - name: 日付なしファイルを最新CSVとしてコピー（フォールバック用）
-        run: |
-          DATE=$(TZ=Asia/Tokyo date +'%Y%m%d')
-          DATED_FILE="52week_stock_data_${DATE}.csv"
-          if [ -f "${DATED_FILE}" ]; then
-            cp "${DATED_FILE}" 52week_stock_data.csv
-            echo "✅ ${DATED_FILE} → 52week_stock_data.csv にコピーしました"
-          else
-            echo "⚠️  ${DATED_FILE} が見つかりません。既存の日付付きCSVから最新を検索します"
-            LATEST=$(ls -t 52week_stock_data_????????.csv 2>/dev/null | head -1)
-            if [ -n "${LATEST}" ]; then
-              cp "${LATEST}" 52week_stock_data.csv
-              echo "✅ ${LATEST} → 52week_stock_data.csv にコピーしました"
-            else
-              echo "❌ 日付付きCSVが見つかりませんでした"
-              exit 1
-            fi
-          fi
-
       - name: 生成されたCSVの確認
         run: |
-          DATE=$(TZ=Asia/Tokyo date +'%Y%m%d')
           echo "=== 日付付きCSV ==="
           ls -la 52week_stock_data_*.csv 2>/dev/null || echo "（なし）"
-          echo "=== 最新CSV（フォールバック用）==="
+          echo "=== 最新CSV ==="
           if [ -f "52week_stock_data.csv" ]; then
             echo "行数: $(wc -l < 52week_stock_data.csv)"
             echo "先頭3行:"
